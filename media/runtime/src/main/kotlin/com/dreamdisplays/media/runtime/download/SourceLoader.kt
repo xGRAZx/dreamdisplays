@@ -10,6 +10,8 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.zip.ZipInputStream
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.name
@@ -22,9 +24,9 @@ object SourceLoader {
     private const val MIB = 1_048_576.0
     private val extractLock = Any()
 
-    /** Downloads [url] to [dest]. */
+    /** Downloads [url] to [dest], refusing it unless it hashes to [sha256] (hex) when one is given. */
     @Throws(IOException::class)
-    fun download(url: String, dest: Path, label: String, readTimeoutMs: Long = 300_000) {
+    fun download(url: String, dest: Path, label: String, readTimeoutMs: Long = 300_000, sha256: String? = null) {
         Files.createDirectories(dest.parent)
         val part = dest.resolveSibling("${dest.name}.part")
         logger.info("Downloading $label from $url...")
@@ -42,6 +44,12 @@ object SourceLoader {
                 if (pct < lastLoggedPct + 10) return@downloadToFile
                 lastLoggedPct = pct
                 logger.info("Downloading $label... $pct% (${"%.1f".format(downloaded / MIB)} / ${"%.1f".format(total / MIB)} MB).")
+            }
+            if (sha256 != null) {
+                val actual = sha256Of(part)
+                if (!actual.equals(sha256, ignoreCase = true)) {
+                    throw IOException("$label failed its checksum (expected $sha256, got $actual); refusing to install it.")
+                }
             }
             Files.move(part, dest, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } finally {
@@ -84,12 +92,14 @@ object SourceLoader {
      * replaced mid-download) is fetched again up to [DOWNLOAD_ATTEMPTS] times before giving up.
      */
     @Throws(IOException::class)
-    fun downloadAndExtract(url: String, destDir: Path, label: String, select: (entryName: String) -> String?): Int {
+    fun downloadAndExtract(
+        url: String, destDir: Path, label: String, sha256: String? = null, select: (entryName: String) -> String?,
+    ): Int {
         val archive = destDir.resolve("_download" + if (url.endsWith(".zip")) ".zip" else ".tar.xz")
         var attempt = 1
         while (true) {
             try {
-                download(url, archive, label)
+                download(url, archive, label, sha256 = sha256)
                 return extract(archive, destDir, select).also { logger.info("$label ready ($it files unpacked).") }
             } catch (e: IOException) {
                 if (attempt >= DOWNLOAD_ATTEMPTS) throw e
@@ -102,6 +112,19 @@ object SourceLoader {
     }
 
     private const val DOWNLOAD_ATTEMPTS = 3
+
+    private fun sha256Of(file: Path): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        Files.newInputStream(file).use { input ->
+            val buffer = ByteArray(1 shl 16)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest())
+    }
 
     /** Marks [file] executable and drops the macOS quarantine flag so it can be spawned. */
     fun makeExecutable(file: Path) {

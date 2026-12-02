@@ -16,6 +16,7 @@ import com.dreamdisplays.core.protocol.proxy.packets.PlayerLeftNetwork
 import com.dreamdisplays.core.protocol.proxy.packets.PlayerReady
 import com.dreamdisplays.core.protocol.proxy.packets.PlayerTransferring
 import com.dreamdisplays.core.protocol.proxy.packets.ProxyPacket
+import com.dreamdisplays.core.protocol.proxy.ProxyPacketDirection
 import com.dreamdisplays.core.protocol.proxy.ProxyPacketRegistry
 import com.dreamdisplays.core.protocol.proxy.packets.ProxyWelcome
 import com.dreamdisplays.core.protocol.proxy.packets.ReplayForPlayer
@@ -23,6 +24,7 @@ import com.dreamdisplays.core.protocol.proxy.packets.ResolveDisplayToken
 import com.dreamdisplays.core.protocol.proxy.packets.StartNetworkFullscreen
 import com.dreamdisplays.core.protocol.proxy.packets.StartNetworkWatchParty
 import com.dreamdisplays.core.protocol.proxy.packets.StopNetworkFullscreen
+import com.dreamdisplays.platform.proxy.ForgedMessageWarnings
 import com.dreamdisplays.platform.proxy.NetworkBackendRegistry
 import com.dreamdisplays.platform.proxy.NetworkDisplayIndex
 import com.dreamdisplays.platform.proxy.NetworkFullscreenManager
@@ -69,10 +71,15 @@ class DreamDisplaysBungeecord : Plugin(), Listener {
     @EventHandler
     fun onPluginMessage(event: PluginMessageEvent) {
         if (event.tag != PROXY_CHANNEL) return
-        val sender = event.sender as? Server ?: return
         event.isCancelled = true
+        val sender = event.sender as? Server ?: run {
+            if (ForgedMessageWarnings.shouldWarn(event.sender.toString())) {
+                logger.warning("Dropped a forged \"$PROXY_CHANNEL\" message sent by ${event.sender}.")
+            }
+            return
+        }
 
-        val packet = runCatching { ProxyPacketRegistry.decode(event.data) }.getOrNull() ?: return
+        val packet = runCatching { ProxyPacketRegistry.decode(event.data, ProxyPacketDirection.BACKEND_TO_PROXY) }.getOrNull() ?: return
         val serverName = sender.info.name
         when (packet) {
             is BackendHello -> {

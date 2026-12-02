@@ -73,7 +73,7 @@ object PaperV2Networking : PluginMessageListener {
         if (channel != V2_CHANNEL) return
         if (AudioRangeServer.intercept(player, message)) return
         val packet = runCatching { PacketRegistry.decode(message, PacketDirection.CLIENT_TO_SERVER) }
-            .onFailure { logger.warn("Failed to decode v2 packet from ${player.name}", it) }
+            .onFailure { PacketFailureLog.report(player.uniqueId, player.name, it) }
             .getOrNull() ?: return
 
         when (packet) {
